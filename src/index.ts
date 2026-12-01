@@ -9,6 +9,8 @@ import { edicionesPorCodigo } from "./busquedas";
 import { HASH_DE_RELLENO, hashear, verificar } from "./contrasenas";
 import { ConfigError, DiscogsError, searchByBarcode } from "./discogs";
 import { edicionConCache, edicionesPorIds } from "./ediciones";
+import { limiteDiscos, limiteLogin, limiteRegistro } from "./limites";
+import { LimiteDiscogsError } from "./limitador";
 import { prisma } from "./prisma";
 import { programarPurga } from "./purga";
 import { nuevaSesion, requiereSesion } from "./sesiones";
@@ -30,6 +32,9 @@ const port = Number(process.env.PORT ?? 3000);
 app.use(cors());
 app.use(express.json());
 
+// Límite de pedidos por IP a las rutas de discos (src/limites.ts). Va antes del contador: un pedido bloqueado no se anota.
+app.use(["/api/discogs", "/api/ediciones"], limiteDiscos);
+
 // Cuenta y anota cada pedido de la app a las rutas de discos (/api/discogs y /api/ediciones). Junto con el contador "Discogs #N" de discogs.ts
 // muestra cuántos pedidos de la app terminan en un pedido a Discogs y cuántos los resuelve la base.
 let pedidosDeLaApp = 0;
@@ -43,6 +48,11 @@ app.use(["/api/discogs", "/api/ediciones"], (req, _res, next) => {
 app.get("/api/health", (_req, res) => {
   res.json({ ok: true });
 });
+
+// Respuesta de las rutas de discos cuando se alcanzó el límite de pedidos a Discogs (src/limitador.ts).
+function limiteAlcanzado(res: express.Response, e: LimiteDiscogsError) {
+  return res.set("Retry-After", String(e.reintentarEnS)).status(503).json({ error: e.message });
+}
 
 // GET /api/discogs/barcode/:code
 // Busca en Discogs las ediciones con ese código. Sin resultados no es un error: devuelve [].
@@ -58,6 +68,8 @@ app.get("/api/discogs/barcode/:code", async (req, res) => {
   } catch (e) {
     // Falta el token o Discogs lo rechaza: es un problema nuestro.
     if (e instanceof ConfigError) return res.status(500).json({ error: e.message });
+    // Se alcanzó el límite de Discogs: 503 es "no disponible por ahora" y Retry-After dice en cuántos segundos reintentar.
+    if (e instanceof LimiteDiscogsError) return limiteAlcanzado(res, e);
     // Discogs falló o no respondió (aunque haya respondido 500): 502 dice que el problema está en el servicio de afuera.
     if (e instanceof DiscogsError) return res.status(502).json({ error: e.message });
     res.status(502).json({ error: "No se pudo consultar Discogs" });
@@ -75,6 +87,7 @@ app.get("/api/discogs/releases/:id", async (req, res) => {
     res.json(await edicionConCache(id));
   } catch (e) {
     if (e instanceof ConfigError) return res.status(500).json({ error: e.message });
+    if (e instanceof LimiteDiscogsError) return limiteAlcanzado(res, e);
     if (e instanceof DiscogsError && e.status === 404) return res.status(404).json({ error: "No existe en Discogs" });
     res.status(502).json({ error: "No se pudo consultar Discogs" });
   }
@@ -115,6 +128,7 @@ app.get("/api/ediciones", async (req, res) => {
     res.json(await pedir());
   } catch (e) {
     if (e instanceof ConfigError) return res.status(500).json({ error: e.message });
+    if (e instanceof LimiteDiscogsError) return limiteAlcanzado(res, e);
     res.status(502).json({ error: "No se pudo consultar Discogs" });
   }
 });
@@ -122,7 +136,7 @@ app.get("/api/ediciones", async (req, res) => {
 // POST /api/login  { identifier, password }  →  { usuario, token }
 // identifier es el usuario o el email, como en la app. La contraseña se compara contra su hash (src/contrasenas.ts).
 // Si coincide, se crea una sesión y la app recibe el token que va a mandar en cada pedido.
-app.post("/api/login", async (req, res) => {
+app.post("/api/login", limiteLogin, async (req, res) => {
   const datos = validarLogin(req.body);
   if ("error" in datos) return res.status(400).json({ error: datos.error });
   try {
@@ -147,7 +161,7 @@ app.post("/api/login", async (req, res) => {
 
 // POST /api/registro  { username, email, name, password }  →  { usuario, token }
 // Al registrarse se queda logueado, así que también se crea la sesión.
-app.post("/api/registro", async (req, res) => {
+app.post("/api/registro", limiteRegistro, async (req, res) => {
   const datos = validarRegistro(req.body);
   if ("error" in datos) return res.status(400).json({ error: datos.error });
   try {

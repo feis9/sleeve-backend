@@ -3,6 +3,7 @@
 
 import { getRelease } from "./discogs";
 import { unaVez } from "./enCurso";
+import { LimiteDiscogsError } from "./limitador";
 import { prisma } from "./prisma";
 
 // La edición con la forma que usa la app (la que arma getRelease en discogs.ts).
@@ -128,9 +129,12 @@ async function buscarEdicion(id: number): Promise<Edicion> {
 // Varias ediciones en un solo pedido, en el orden pedido y sin repetir. Cada una sale de la réplica si está vigente.
 // Si falla alguna (por ejemplo, no existe en Discogs), se devuelven las demás; si fallan todas, se tira el error
 // de la primera para que la ruta responda 502 (o 500 si falta el token).
+// Si alguna falló por el límite de Discogs, falla todo el pedido (503): una lista incompleta parecería el catálogo entero.
 export async function edicionesPorIds(ids: number[]): Promise<Edicion[]> {
   const unicos = [...new Set(ids)];
   const resultados = await Promise.allSettled(unicos.map((id) => edicionConCache(id)));
+  const porLimite = resultados.find((r) => r.status === "rejected" && r.reason instanceof LimiteDiscogsError);
+  if (porLimite) throw (porLimite as PromiseRejectedResult).reason;
   const ediciones = resultados.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
   const primerError = resultados.find((r) => r.status === "rejected");
   if (ediciones.length === 0 && primerError) throw primerError.reason;
