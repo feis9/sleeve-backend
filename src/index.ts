@@ -9,6 +9,7 @@ import { edicionesPorCodigo } from "./busquedas";
 import { HASH_DE_RELLENO, hashear, verificar } from "./contrasenas";
 import { ConfigError, DiscogsError, searchByBarcode } from "./discogs";
 import { edicionConCache, edicionesPorIds } from "./ediciones";
+import { LimiteDiscogsError } from "./limitador";
 import { prisma } from "./prisma";
 import { programarPurga } from "./purga";
 import { nuevaSesion, requiereSesion } from "./sesiones";
@@ -44,6 +45,11 @@ app.get("/api/health", (_req, res) => {
   res.json({ ok: true });
 });
 
+// Respuesta de las rutas de discos cuando se alcanzó el límite de pedidos a Discogs (src/limitador.ts).
+function limiteAlcanzado(res: express.Response, e: LimiteDiscogsError) {
+  return res.set("Retry-After", String(e.reintentarEnS)).status(503).json({ error: e.message });
+}
+
 // GET /api/discogs/barcode/:code
 // Busca en Discogs las ediciones con ese código. Sin resultados no es un error: devuelve [].
 app.get("/api/discogs/barcode/:code", async (req, res) => {
@@ -58,6 +64,8 @@ app.get("/api/discogs/barcode/:code", async (req, res) => {
   } catch (e) {
     // Falta el token o Discogs lo rechaza: es un problema nuestro.
     if (e instanceof ConfigError) return res.status(500).json({ error: e.message });
+    // Se alcanzó el límite de Discogs: 503 es "no disponible por ahora" y Retry-After dice en cuántos segundos reintentar.
+    if (e instanceof LimiteDiscogsError) return limiteAlcanzado(res, e);
     // Discogs falló o no respondió (aunque haya respondido 500): 502 dice que el problema está en el servicio de afuera.
     if (e instanceof DiscogsError) return res.status(502).json({ error: e.message });
     res.status(502).json({ error: "No se pudo consultar Discogs" });
@@ -75,6 +83,7 @@ app.get("/api/discogs/releases/:id", async (req, res) => {
     res.json(await edicionConCache(id));
   } catch (e) {
     if (e instanceof ConfigError) return res.status(500).json({ error: e.message });
+    if (e instanceof LimiteDiscogsError) return limiteAlcanzado(res, e);
     if (e instanceof DiscogsError && e.status === 404) return res.status(404).json({ error: "No existe en Discogs" });
     res.status(502).json({ error: "No se pudo consultar Discogs" });
   }
@@ -115,6 +124,7 @@ app.get("/api/ediciones", async (req, res) => {
     res.json(await pedir());
   } catch (e) {
     if (e instanceof ConfigError) return res.status(500).json({ error: e.message });
+    if (e instanceof LimiteDiscogsError) return limiteAlcanzado(res, e);
     res.status(502).json({ error: "No se pudo consultar Discogs" });
   }
 });
