@@ -9,6 +9,7 @@ import { edicionesPorCodigo } from "./busquedas";
 import { HASH_DE_RELLENO, hashear, verificar } from "./contrasenas";
 import { ConfigError, DiscogsError, searchByBarcode } from "./discogs";
 import { edicionConCache, edicionesPorIds } from "./ediciones";
+import { limiteDiscos, limiteLogin, limiteRegistro } from "./limites";
 import { LimiteDiscogsError } from "./limitador";
 import { prisma } from "./prisma";
 import { programarPurga } from "./purga";
@@ -30,6 +31,9 @@ const port = Number(process.env.PORT ?? 3000);
 // y express.json() convierte el body JSON en req.body.
 app.use(cors());
 app.use(express.json());
+
+// Límite de pedidos por IP a las rutas de discos (src/limites.ts). Va antes del contador: un pedido bloqueado no se anota.
+app.use(["/api/discogs", "/api/ediciones"], limiteDiscos);
 
 // Cuenta y anota cada pedido de la app a las rutas de discos (/api/discogs y /api/ediciones). Junto con el contador "Discogs #N" de discogs.ts
 // muestra cuántos pedidos de la app terminan en un pedido a Discogs y cuántos los resuelve la base.
@@ -132,7 +136,7 @@ app.get("/api/ediciones", async (req, res) => {
 // POST /api/login  { identifier, password }  →  { usuario, token }
 // identifier es el usuario o el email, como en la app. La contraseña se compara contra su hash (src/contrasenas.ts).
 // Si coincide, se crea una sesión y la app recibe el token que va a mandar en cada pedido.
-app.post("/api/login", async (req, res) => {
+app.post("/api/login", limiteLogin, async (req, res) => {
   const datos = validarLogin(req.body);
   if ("error" in datos) return res.status(400).json({ error: datos.error });
   try {
@@ -157,7 +161,7 @@ app.post("/api/login", async (req, res) => {
 
 // POST /api/registro  { username, email, name, password }  →  { usuario, token }
 // Al registrarse se queda logueado, así que también se crea la sesión.
-app.post("/api/registro", async (req, res) => {
+app.post("/api/registro", limiteRegistro, async (req, res) => {
   const datos = validarRegistro(req.body);
   if ("error" in datos) return res.status(400).json({ error: datos.error });
   try {
