@@ -78,10 +78,13 @@ export function validarResena(body: unknown): { error: string } | DatosResena {
   return { rating, body: cuerpo };
 }
 
-// Número de release de Discogs válido (entero positivo), como texto, o null.
+// Número de release de Discogs: solo dígitos, sin 0 adelante y hasta 10 cifras.
+// Se valida el texto y no Number(), que acepta "1e21", "0x10", "1.0" o "007" y los convierte en otro número.
+const RELEASE_ID = /^[1-9]\d{0,9}$/;
+
+// El número como texto, o null si no es válido.
 export function releaseIdValido(valor: string) {
-  const id = Number(valor);
-  return Number.isInteger(id) && id > 0 ? String(id) : null;
+  return RELEASE_ID.test(valor) ? valor : null;
 }
 
 export type DatosHallazgo = { latitude: number; longitude: number; place: string | null; foundAt: Date };

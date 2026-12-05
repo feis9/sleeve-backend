@@ -80,11 +80,11 @@ app.get("/api/discogs/barcode/:code", async (req, res) => {
 // Una edición de Discogs con la forma que usa la app (incluye la tapa en coverUrl).
 // Si se consultó hace menos de 6 horas sale de la base y no gasta un pedido de Discogs.
 app.get("/api/discogs/releases/:id", async (req, res) => {
-  // Mismo criterio que parseId de la práctica: entero positivo o 400.
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "El id no es valido" });
+  // Mismo criterio que parseId de la práctica (número válido o 400), con la validación de releaseIdValido.
+  const id = releaseIdValido(req.params.id);
+  if (!id) return res.status(400).json({ error: "El id no es valido" });
   try {
-    res.json(await edicionConCache(id));
+    res.json(await edicionConCache(Number(id)));
   } catch (e) {
     if (e instanceof ConfigError) return res.status(500).json({ error: e.message });
     if (e instanceof LimiteDiscogsError) return limiteAlcanzado(res, e);
@@ -117,10 +117,11 @@ app.get("/api/ediciones", async (req, res) => {
     pedir = () => edicionesPorCodigo(codigo);
   } else {
     // "1517028,15527003": cada uno tiene que ser un número de release válido (entero positivo).
-    const ids = typeof idsCrudos === "string" ? idsCrudos.split(",").map(Number) : [];
-    if (ids.length === 0 || !ids.every((id) => Number.isInteger(id) && id > 0)) {
+    const textos = typeof idsCrudos === "string" ? idsCrudos.split(",") : [];
+    if (textos.length === 0 || !textos.every((id) => releaseIdValido(id))) {
       return res.status(400).json({ error: "ids tiene que ser una lista de números separados por comas" });
     }
+    const ids = textos.map(Number);
     if (ids.length > MAX_IDS) return res.status(400).json({ error: `Se pueden pedir hasta ${MAX_IDS} ediciones por vez` });
     pedir = () => edicionesPorIds(ids);
   }
