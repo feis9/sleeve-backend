@@ -62,7 +62,8 @@ Las rutas marcadas "con token" piden el header `Authorization: Bearer <token>`, 
 | GET | `/api/resenas` | Reseñas con su autor. Filtros opcionales `?releaseId=` y `?usuarioId=` |
 | PUT | `/api/yo/resenas/:releaseId` | Con token. `{ rating, body }`: crea o reemplaza tu reseña para esa edición |
 | GET | `/api/usuarios/:id` | Perfil público (sin email ni contraseña) |
-| GET | `/api/usuarios/:id/coleccion` | Discos de la colección, con dónde se encontró cada uno |
+| GET | `/api/usuarios/:id/coleccion` | Discos de la colección, con dónde se encontró cada uno. Las coordenadas van redondeadas a 2 decimales (unos 1 km) |
+| GET | `/api/yo/coleccion` | Con token. Tu colección, con las coordenadas exactas |
 | PUT | `/api/yo/coleccion/:releaseId` | Con token. Agrega el disco a tu colección |
 | PUT | `/api/yo/coleccion/:releaseId/hallazgo` | Con token. `{ latitude, longitude, place, date }`: dónde lo encontraste |
 | DELETE | `/api/yo/coleccion/:releaseId` | Con token. Saca el disco de tu colección (204) |

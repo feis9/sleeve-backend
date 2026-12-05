@@ -285,15 +285,27 @@ type ItemColeccion = {
   place: string | null;
   foundAt: Date | null;
 };
-function itemParaApp(item: ItemColeccion) {
+// Con exacto en false (lecturas públicas) las coordenadas van redondeadas: se ve la zona, no la casa.
+function itemParaApp(item: ItemColeccion, exacto: boolean) {
   const conHallazgo = item.latitude !== null && item.longitude !== null && item.foundAt !== null;
+  const coordenada = (grados: number) => (exacto ? grados : redondear(grados));
   return {
     releaseId: item.releaseId,
     agregadoEn: item.agregadoEn,
     find: conHallazgo
-      ? { latitude: item.latitude, longitude: item.longitude, place: item.place, date: item.foundAt!.toISOString() }
+      ? {
+          latitude: coordenada(item.latitude!),
+          longitude: coordenada(item.longitude!),
+          place: item.place,
+          date: item.foundAt!.toISOString(),
+        }
       : null,
   };
+}
+
+// 2 decimales: unos 1,1 km. Alcanza para el barrio.
+function redondear(grados: number) {
+  return Math.round(grados * 100) / 100;
 }
 
 function errorPrisma(e: unknown, codigo: string) {
@@ -314,7 +326,7 @@ app.get("/api/usuarios/:id", async (req, res) => {
 });
 
 // GET /api/usuarios/:id/coleccion
-// Los discos de un usuario, del último que agregó al primero, con dónde los encontró.
+// Los discos de un usuario, del último que agregó al primero, con dónde los encontró (coordenadas redondeadas).
 app.get("/api/usuarios/:id/coleccion", async (req, res) => {
   try {
     const usuario = await prisma.usuario.findUnique({
@@ -322,7 +334,22 @@ app.get("/api/usuarios/:id/coleccion", async (req, res) => {
       select: { coleccion: { orderBy: { agregadoEn: "desc" } } },
     });
     if (!usuario) return res.status(404).json({ error: "El usuario no existe" });
-    res.json(usuario.coleccion.map(itemParaApp));
+    res.json(usuario.coleccion.map((item) => itemParaApp(item, false)));
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Error del servidor" });
+  }
+});
+
+// GET /api/yo/coleccion  (con token)
+// Tu colección, igual que la pública pero con las coordenadas exactas.
+app.get("/api/yo/coleccion", requiereSesion, async (_req, res) => {
+  try {
+    const coleccion = await prisma.coleccionItem.findMany({
+      where: { usuarioId: res.locals.usuarioId },
+      orderBy: { agregadoEn: "desc" },
+    });
+    res.json(coleccion.map((item) => itemParaApp(item, true)));
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: "Error del servidor" });
@@ -341,7 +368,7 @@ app.put("/api/yo/coleccion/:releaseId", requiereSesion, async (req, res) => {
       create: { usuarioId, releaseId },
       update: {},
     });
-    res.json(itemParaApp(item));
+    res.json(itemParaApp(item, true));
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: "Error del servidor" });
@@ -360,7 +387,7 @@ app.put("/api/yo/coleccion/:releaseId/hallazgo", requiereSesion, async (req, res
       where: { usuarioId_releaseId: { usuarioId: res.locals.usuarioId, releaseId } },
       data: datos,
     });
-    res.json(itemParaApp(item));
+    res.json(itemParaApp(item, true));
   } catch (e) {
     // P2025: no hay registro que actualizar. El disco no está en la colección.
     if (errorPrisma(e, "P2025")) return res.status(404).json({ error: "Ese disco no está en la colección" });
