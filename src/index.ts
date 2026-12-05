@@ -27,6 +27,9 @@ import {
 const app = express();
 const port = Number(process.env.PORT ?? 3000);
 
+// Express manda "X-Powered-By: Express" en cada respuesta. No le sirve a la app y le dice a cualquiera qué servidor es.
+app.disable("x-powered-by");
+
 // Se registran antes que las rutas: cors() deja que la app llame desde otro origen
 // y express.json() convierte el body JSON en req.body.
 app.use(cors());
@@ -80,11 +83,11 @@ app.get("/api/discogs/barcode/:code", async (req, res) => {
 // Una edición de Discogs con la forma que usa la app (incluye la tapa en coverUrl).
 // Si se consultó hace menos de 6 horas sale de la base y no gasta un pedido de Discogs.
 app.get("/api/discogs/releases/:id", async (req, res) => {
-  // Mismo criterio que parseId de la práctica: entero positivo o 400.
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "El id no es valido" });
+  // Mismo criterio que parseId de la práctica (número válido o 400), con la validación de releaseIdValido.
+  const id = releaseIdValido(req.params.id);
+  if (!id) return res.status(400).json({ error: "El id no es valido" });
   try {
-    res.json(await edicionConCache(id));
+    res.json(await edicionConCache(Number(id)));
   } catch (e) {
     if (e instanceof ConfigError) return res.status(500).json({ error: e.message });
     if (e instanceof LimiteDiscogsError) return limiteAlcanzado(res, e);
@@ -100,7 +103,7 @@ const MAX_IDS = 50;
 // GET /api/ediciones?codigo=…   o   GET /api/ediciones?ids=1517028,15527003,…
 // Ediciones completas (tapa, país, tracklist) en una sola respuesta, en lugar de un pedido por edición.
 // Con codigo: las ediciones en vinilo con ese código de barras (el escaneo). Sin resultados devuelve [].
-// Con ids: esas ediciones, en ese orden (el catálogo de la app). Las que no existen en Discogs se omiten.
+// Con ids: esas ediciones, en ese orden (el catálogo de la app). Se omiten los ids inválidos y los que no existen en Discogs.
 // La búsqueda y cada edición salen de la réplica si se consultaron hace menos de 6 horas.
 app.get("/api/ediciones", async (req, res) => {
   const { codigo: codigoCrudo, ids: idsCrudos } = req.query;
@@ -116,12 +119,14 @@ app.get("/api/ediciones", async (req, res) => {
     }
     pedir = () => edicionesPorCodigo(codigo);
   } else {
-    // "1517028,15527003": cada uno tiene que ser un número de release válido (entero positivo).
-    const ids = typeof idsCrudos === "string" ? idsCrudos.split(",").map(Number) : [];
-    if (ids.length === 0 || !ids.every((id) => Number.isInteger(id) && id > 0)) {
+    // "1517028,15527003". El tope se cuenta sobre la lista que llega, válidos o no.
+    const textos = typeof idsCrudos === "string" ? idsCrudos.split(",") : [];
+    if (textos.length > MAX_IDS) return res.status(400).json({ error: `Se pueden pedir hasta ${MAX_IDS} ediciones por vez` });
+    // Un id inválido (por ejemplo una reseña vieja guardada como 1e+21) se saltea y no rompe el catálogo entero.
+    const ids = textos.filter((id) => releaseIdValido(id)).map(Number);
+    if (ids.length === 0) {
       return res.status(400).json({ error: "ids tiene que ser una lista de números separados por comas" });
     }
-    if (ids.length > MAX_IDS) return res.status(400).json({ error: `Se pueden pedir hasta ${MAX_IDS} ediciones por vez` });
     pedir = () => edicionesPorIds(ids);
   }
   try {
@@ -283,15 +288,27 @@ type ItemColeccion = {
   place: string | null;
   foundAt: Date | null;
 };
-function itemParaApp(item: ItemColeccion) {
+// Con exacto en false (lecturas públicas) las coordenadas van redondeadas: se ve la zona, no la casa.
+function itemParaApp(item: ItemColeccion, exacto: boolean) {
   const conHallazgo = item.latitude !== null && item.longitude !== null && item.foundAt !== null;
+  const coordenada = (grados: number) => (exacto ? grados : redondear(grados));
   return {
     releaseId: item.releaseId,
     agregadoEn: item.agregadoEn,
     find: conHallazgo
-      ? { latitude: item.latitude, longitude: item.longitude, place: item.place, date: item.foundAt!.toISOString() }
+      ? {
+          latitude: coordenada(item.latitude!),
+          longitude: coordenada(item.longitude!),
+          place: item.place,
+          date: item.foundAt!.toISOString(),
+        }
       : null,
   };
+}
+
+// 2 decimales: unos 1,1 km. Alcanza para el barrio.
+function redondear(grados: number) {
+  return Math.round(grados * 100) / 100;
 }
 
 function errorPrisma(e: unknown, codigo: string) {
@@ -312,7 +329,7 @@ app.get("/api/usuarios/:id", async (req, res) => {
 });
 
 // GET /api/usuarios/:id/coleccion
-// Los discos de un usuario, del último que agregó al primero, con dónde los encontró.
+// Los discos de un usuario, del último que agregó al primero, con dónde los encontró (coordenadas redondeadas).
 app.get("/api/usuarios/:id/coleccion", async (req, res) => {
   try {
     const usuario = await prisma.usuario.findUnique({
@@ -320,7 +337,22 @@ app.get("/api/usuarios/:id/coleccion", async (req, res) => {
       select: { coleccion: { orderBy: { agregadoEn: "desc" } } },
     });
     if (!usuario) return res.status(404).json({ error: "El usuario no existe" });
-    res.json(usuario.coleccion.map(itemParaApp));
+    res.json(usuario.coleccion.map((item) => itemParaApp(item, false)));
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Error del servidor" });
+  }
+});
+
+// GET /api/yo/coleccion  (con token)
+// Tu colección, igual que la pública pero con las coordenadas exactas.
+app.get("/api/yo/coleccion", requiereSesion, async (_req, res) => {
+  try {
+    const coleccion = await prisma.coleccionItem.findMany({
+      where: { usuarioId: res.locals.usuarioId },
+      orderBy: { agregadoEn: "desc" },
+    });
+    res.json(coleccion.map((item) => itemParaApp(item, true)));
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: "Error del servidor" });
@@ -339,7 +371,7 @@ app.put("/api/yo/coleccion/:releaseId", requiereSesion, async (req, res) => {
       create: { usuarioId, releaseId },
       update: {},
     });
-    res.json(itemParaApp(item));
+    res.json(itemParaApp(item, true));
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: "Error del servidor" });
@@ -358,7 +390,7 @@ app.put("/api/yo/coleccion/:releaseId/hallazgo", requiereSesion, async (req, res
       where: { usuarioId_releaseId: { usuarioId: res.locals.usuarioId, releaseId } },
       data: datos,
     });
-    res.json(itemParaApp(item));
+    res.json(itemParaApp(item, true));
   } catch (e) {
     // P2025: no hay registro que actualizar. El disco no está en la colección.
     if (errorPrisma(e, "P2025")) return res.status(404).json({ error: "Ese disco no está en la colección" });
@@ -398,6 +430,18 @@ app.get("/api/ranking", async (_req, res) => {
     console.error(e);
     res.status(500).json({ error: "Error del servidor" });
   }
+});
+
+// Manejador de errores: va después de todas las rutas y Express lo reconoce porque recibe 4 argumentos.
+// Sin él, un JSON mal formado o un body muy grande responden con una página HTML que incluye el stack.
+app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+  if (res.headersSent) return next(err);
+  const tipo = (err as { type?: string }).type;
+  // express.json() marca así sus errores: JSON que no se puede leer, o más de 100 kb.
+  if (tipo === "entity.parse.failed") return res.status(400).json({ error: "El cuerpo del pedido no es un JSON válido" });
+  if (tipo === "entity.too.large") return res.status(413).json({ error: "El cuerpo del pedido es demasiado grande" });
+  console.error(err);
+  res.status(500).json({ error: "Error del servidor" });
 });
 
 // Sin host, Node escucha en todas las interfaces de la PC: el teléfono entra por la IP local.
