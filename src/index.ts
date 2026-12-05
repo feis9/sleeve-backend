@@ -100,7 +100,7 @@ const MAX_IDS = 50;
 // GET /api/ediciones?codigo=…   o   GET /api/ediciones?ids=1517028,15527003,…
 // Ediciones completas (tapa, país, tracklist) en una sola respuesta, en lugar de un pedido por edición.
 // Con codigo: las ediciones en vinilo con ese código de barras (el escaneo). Sin resultados devuelve [].
-// Con ids: esas ediciones, en ese orden (el catálogo de la app). Las que no existen en Discogs se omiten.
+// Con ids: esas ediciones, en ese orden (el catálogo de la app). Se omiten los ids inválidos y los que no existen en Discogs.
 // La búsqueda y cada edición salen de la réplica si se consultaron hace menos de 6 horas.
 app.get("/api/ediciones", async (req, res) => {
   const { codigo: codigoCrudo, ids: idsCrudos } = req.query;
@@ -116,13 +116,14 @@ app.get("/api/ediciones", async (req, res) => {
     }
     pedir = () => edicionesPorCodigo(codigo);
   } else {
-    // "1517028,15527003": cada uno tiene que ser un número de release válido (entero positivo).
+    // "1517028,15527003". El tope se cuenta sobre la lista que llega, válidos o no.
     const textos = typeof idsCrudos === "string" ? idsCrudos.split(",") : [];
-    if (textos.length === 0 || !textos.every((id) => releaseIdValido(id))) {
+    if (textos.length > MAX_IDS) return res.status(400).json({ error: `Se pueden pedir hasta ${MAX_IDS} ediciones por vez` });
+    // Un id inválido (por ejemplo una reseña vieja guardada como 1e+21) se saltea y no rompe el catálogo entero.
+    const ids = textos.filter((id) => releaseIdValido(id)).map(Number);
+    if (ids.length === 0) {
       return res.status(400).json({ error: "ids tiene que ser una lista de números separados por comas" });
     }
-    const ids = textos.map(Number);
-    if (ids.length > MAX_IDS) return res.status(400).json({ error: `Se pueden pedir hasta ${MAX_IDS} ediciones por vez` });
     pedir = () => edicionesPorIds(ids);
   }
   try {
