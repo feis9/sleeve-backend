@@ -27,6 +27,9 @@ import {
 const app = express();
 const port = Number(process.env.PORT ?? 3000);
 
+// Express manda "X-Powered-By: Express" en cada respuesta. No le sirve a la app y le dice a cualquiera qué servidor es.
+app.disable("x-powered-by");
+
 // Se registran antes que las rutas: cors() deja que la app llame desde otro origen
 // y express.json() convierte el body JSON en req.body.
 app.use(cors());
