@@ -432,6 +432,18 @@ app.get("/api/ranking", async (_req, res) => {
   }
 });
 
+// Manejador de errores: va después de todas las rutas y Express lo reconoce porque recibe 4 argumentos.
+// Sin él, un JSON mal formado o un body muy grande responden con una página HTML que incluye el stack.
+app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+  if (res.headersSent) return next(err);
+  const tipo = (err as { type?: string }).type;
+  // express.json() marca así sus errores: JSON que no se puede leer, o más de 100 kb.
+  if (tipo === "entity.parse.failed") return res.status(400).json({ error: "El cuerpo del pedido no es un JSON válido" });
+  if (tipo === "entity.too.large") return res.status(413).json({ error: "El cuerpo del pedido es demasiado grande" });
+  console.error(err);
+  res.status(500).json({ error: "Error del servidor" });
+});
+
 // Sin host, Node escucha en todas las interfaces de la PC: el teléfono entra por la IP local.
 app.listen(port, () => {
   console.log(`API escuchando en el puerto ${port}`);
