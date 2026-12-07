@@ -59,8 +59,9 @@ export async function requiereSesion<P>(req: Request<P>, res: Response, next: Ne
     const sesion = await prisma.sesion.findUnique({ where: { tokenHash } });
     if (!sesion) return noAutorizado(res, "La sesión no es válida");
     if (sesion.expiraEn.getTime() <= Date.now()) {
-      // Ya no sirve: se borra para que la tabla no junte sesiones muertas.
-      await prisma.sesion.delete({ where: { tokenHash } });
+      // Ya no sirve: se borra para que la tabla no junte sesiones muertas. deleteMany no falla si otro pedido
+      // simultáneo ya la borró (delete tiraría P2025 y la respuesta sería 500 en vez de 401).
+      await prisma.sesion.deleteMany({ where: { tokenHash } });
       return noAutorizado(res, "La sesión venció. Volvé a entrar");
     }
     res.locals.usuarioId = sesion.usuarioId;
