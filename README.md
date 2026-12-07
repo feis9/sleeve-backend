@@ -89,6 +89,17 @@ Las carga `npm run db:init`. Todas usan la contraseña `vinilo123`.
 - Login y registro devuelven `{ usuario, token }`. El token son 32 bytes al azar y en la base se guarda solo su SHA-256 (`src/sesiones.ts`). Vence a los 30 días y `DELETE /api/sesion` lo invalida.
 - El middleware `requiereSesion` saca el usuario del header `Authorization` y lo deja en `res.locals.usuarioId`.
 
+## Límites de pedidos
+
+- **Hacia Discogs** (`src/limitador.ts`): como mucho 55 pedidos por minuto, en una ventana móvil (Discogs permite 60). Si se llega, el pedido espera hasta 10 segundos; si no alcanza, la ruta responde `503` con `Retry-After`. Un `429` de Discogs también termina en `503`.
+- **Desde los clientes, por IP** (`src/limites.ts`, con `express-rate-limit`). Al pasarse, la ruta responde `429` con `Retry-After`:
+
+| Ruta | Límite |
+| --- | --- |
+| `POST /api/login` | 10 intentos fallidos cada 15 minutos (los exitosos no cuentan) |
+| `POST /api/registro` | 10 registros por hora |
+| `/api/ediciones` y `/api/discogs/...` | 60 pedidos por minuto, con un contador compartido |
+
 ## Discogs
 
 El servidor le pide a Discogs los datos y las tapas (`src/discogs.ts`) y guarda una réplica de lo que ya consultó, ediciones con su tracklist y búsquedas por código, para no pedir dos veces lo mismo ni pasar el límite de 60 pedidos por minuto. Los términos de uso de Discogs no permiten mostrar datos con más de 6 horas, así que la réplica no devuelve nada de esa antigüedad y `src/purga.ts` lo borra al arrancar y cada 15 minutos. Los pedidos simultáneos a lo mismo salen una sola vez (`src/enCurso.ts`).
@@ -100,6 +111,8 @@ This application uses Discogs’ API but is not affiliated with, sponsored or en
 ```
 src/index.ts          Rutas
 src/discogs.ts        Cliente de Discogs y criterio de país
+src/limitador.ts      Límite de pedidos hacia Discogs (55 por minuto)
+src/limites.ts        Límites de pedidos por IP (429)
 src/ediciones.ts      Réplica de ediciones (vence a las 6 horas)
 src/busquedas.ts      Réplica de búsquedas por código
 src/enCurso.ts        Pedidos en vuelo: uno solo por cada recurso
@@ -113,6 +126,7 @@ prisma/schema.prisma  Modelos
 
 ## Limitaciones conocidas
 
+- **Reseñas y ranking sin paginar.** `GET /api/resenas` y `GET /api/ranking` devuelven todo de una vez. Con muchos usuarios habría que paginar.
 - **Sin HTTPS.** La contraseña y el token viajan sin cifrar por la red local. En producción iría HTTPS.
 - **Servidor local.** Corre en una computadora del equipo, no hay despliegue.
 
