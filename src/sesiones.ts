@@ -52,7 +52,8 @@ function noAutorizado(res: Response, error: string) {
 // que req.params.releaseId es texto. Con un Request común, Express 5 lo tipa como string | string[].
 export async function requiereSesion<P>(req: Request<P>, res: Response, next: NextFunction) {
   const [tipo, token] = (req.get("Authorization") ?? "").split(" ");
-  if (tipo !== "Bearer" || !token) return noAutorizado(res, "Falta el token de sesión");
+  // El estándar HTTP no distingue mayúsculas en el esquema: "bearer" también vale.
+  if (tipo?.toLowerCase() !== "bearer" || !token) return noAutorizado(res, "Falta el token de sesión");
   try {
     const tokenHash = hashDelToken(token);
     const sesion = await prisma.sesion.findUnique({ where: { tokenHash } });
