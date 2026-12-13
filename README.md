@@ -42,7 +42,12 @@ La app (repo [sleeve](https://github.com/feis9/sleeve)) encuentra al backend con
 
 ### Dependencias
 
-`npm audit` da 0 vulnerabilidades. `package.json` fuerza `deepmerge-ts` 8 con `overrides`: Prisma 6 trae la 7, que tiene la falla CVE-2026-40345. Esa dependencia solo la usa la CLI de Prisma para leer `prisma.config.ts`, que el backend no tiene, y la versión 8 se probó con `prisma validate`, `generate` y `db push`. La alternativa que propone `npm audit fix --force` es pasar a Prisma 7, una versión mayor que cambia la configuración.
+`package.json` fuerza dos versiones con `overrides`:
+
+- `deepmerge-ts` 8: Prisma 6 trae la 7, que tiene la falla CVE-2026-40345. Esa dependencia solo la usa la CLI de Prisma para leer `prisma.config.ts`, que el backend no tiene, y la versión 8 se probó con `prisma validate`, `generate` y `db push`. La alternativa que propone `npm audit fix --force` es pasar a Prisma 7, una versión mayor que cambia la configuración.
+- `effect` 3.22, por la falla GHSA-7589-6fvf-x4pw.
+
+`npm audit` marca 3 fallas moderadas, las tres por `glob` (GHSA-c6wh-w8c3-cv3g), que llega por `ts-node-dev` → `rimraf`. `ts-node-dev` es una dependencia de desarrollo que reinicia el servidor al guardar: no corre con `npm start` y no recibe datos de los clientes. No hay una versión de `ts-node-dev` que la arregle.
 
 ## Endpoints
 
