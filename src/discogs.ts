@@ -1,6 +1,8 @@
 // Cliente de la API de Discogs. Solo corre en el servidor: el token nunca llega a la app.
 // Documentación: https://www.discogs.com/developers
 
+import { LimiteDiscogsError, esperarTurno } from "./limitador";
+
 const BASE_URL = "https://api.discogs.com";
 
 // Discogs exige un User-Agent que identifique a la aplicación. Sin uno, puede bloquear los pedidos.
@@ -39,6 +41,10 @@ export function normalizeBarcode(code: string) {
   return digits.length === 13 && digits.startsWith("0") ? digits.slice(1) : digits;
 }
 
+// Si Discogs no termina de responder en este tiempo, se corta el pedido (la ruta responde 502).
+// Es el mismo máximo que espera un pedido por su turno en el limitador.
+const TIMEOUT_MS = 10_000;
+
 // Cuántos pedidos le hizo el backend a Discogs desde que arrancó. Sirve para medir cuántos ahorra el caché:
 // se compara con la cantidad de pedidos que hizo la app (el contador de index.ts).
 let pedidosADiscogs = 0;
@@ -47,11 +53,24 @@ async function discogsGet<T>(path: string, params: Record<string, string> = {}):
   const token = process.env.DISCOGS_TOKEN;
   if (!token) throw new ConfigError("Falta DISCOGS_TOKEN en backend/.env");
 
+  // Cada pedido espera su turno para no pasar el límite de Discogs (src/limitador.ts).
+  await esperarTurno();
+
   const url = `${BASE_URL}${path}?${new URLSearchParams(params)}`;
   // El token va en el header y no en la URL, para que no quede en ningún log.
-  const response = await fetch(url, {
-    headers: { Authorization: `Discogs token=${token}`, "User-Agent": USER_AGENT },
-  });
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      headers: { Authorization: `Discogs token=${token}`, "User-Agent": USER_AGENT },
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+  } catch (e) {
+    if (e instanceof Error && e.name === "TimeoutError") {
+      console.log(`Discogs no respondió en ${TIMEOUT_MS / 1000} s: ${path}`);
+      throw new DiscogsError("Discogs no respondió a tiempo", 504);
+    }
+    throw e;
+  }
 
   // Discogs permite 60 pedidos por minuto con token. Lo mostramos para ver cuánto queda.
   const restantes = response.headers.get("X-Discogs-Ratelimit-Remaining");
@@ -60,6 +79,8 @@ async function discogsGet<T>(path: string, params: Record<string, string> = {}):
 
   // 401: Discogs no acepta el token. Se arregla en nuestro .env, no es una falla de Discogs.
   if (response.status === 401) throw new ConfigError("Discogs rechazó el DISCOGS_TOKEN de backend/.env");
+  // 429: Discogs igual nos frenó (por ejemplo, otro proceso usa el mismo token). Su ventana es de un minuto.
+  if (response.status === 429) throw new LimiteDiscogsError(60);
   if (!response.ok) throw new DiscogsError(`Discogs respondió ${response.status}`, response.status);
   return (await response.json()) as T;
 }

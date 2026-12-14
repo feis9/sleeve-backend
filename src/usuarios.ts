@@ -4,6 +4,8 @@
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const USERNAME_RE = /^[a-z0-9._]{3,30}$/i;
 const PASSWORD_MIN = 6;
+// Tope de largo: ninguna contraseña real lo necesita y evita aceptar valores absurdos.
+const PASSWORD_MAX = 128;
 const NAME_MAX = 50;
 // Reseñas: mismas reglas que REVIEW_MIN y REVIEW_MAX de la app.
 const REVIEW_MIN = 10;
@@ -43,6 +45,8 @@ export function validarLogin(body: unknown): { error: string } | DatosLogin {
   // La contraseña no se recorta: un espacio puede ser parte de ella.
   const password = typeof datos.password === "string" ? datos.password : "";
   if (!identifier || !password) return { error: "Faltan el usuario o email y la contraseña" };
+  // Ninguna cuenta puede tener una más larga, así que no hace falta calcular el hash.
+  if (password.length > PASSWORD_MAX) return { error: `La contraseña tiene hasta ${PASSWORD_MAX} caracteres` };
   return { identifier, password };
 }
 
@@ -58,6 +62,7 @@ export function validarRegistro(body: unknown): { error: string } | DatosRegistr
   if (!EMAIL_RE.test(email)) return { error: "El email no es válido" };
   if (!name || name.length > NAME_MAX) return { error: `El nombre es obligatorio y tiene hasta ${NAME_MAX} caracteres` };
   if (password.length < PASSWORD_MIN) return { error: `La contraseña tiene que tener al menos ${PASSWORD_MIN} caracteres` };
+  if (password.length > PASSWORD_MAX) return { error: `La contraseña tiene hasta ${PASSWORD_MAX} caracteres` };
   const suma = [...username].reduce((total, letra) => total + letra.charCodeAt(0), 0);
   return { username, email, name, password, avatarColor: AVATAR_COLORS[suma % AVATAR_COLORS.length] };
 }
@@ -78,10 +83,13 @@ export function validarResena(body: unknown): { error: string } | DatosResena {
   return { rating, body: cuerpo };
 }
 
-// Número de release de Discogs válido (entero positivo), como texto, o null.
+// Número de release de Discogs: solo dígitos, sin 0 adelante y hasta 10 cifras.
+// Se valida el texto y no Number(), que acepta "1e21", "0x10", "1.0" o "007" y los convierte en otro número.
+const RELEASE_ID = /^[1-9]\d{0,9}$/;
+
+// El número como texto, o null si no es válido.
 export function releaseIdValido(valor: string) {
-  const id = Number(valor);
-  return Number.isInteger(id) && id > 0 ? String(id) : null;
+  return RELEASE_ID.test(valor) ? valor : null;
 }
 
 export type DatosHallazgo = { latitude: number; longitude: number; place: string | null; foundAt: Date };
